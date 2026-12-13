@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Publish Hub</title>
+<meta name="claude:search" content="Personal publishing hub to upload files, HTML and code with a title, keep saved and deleted history with timestamps, password-protected delete and retrieve, shareable item links, a playlist of links, and sound, voice and music toggles.">
+<style>
+:root{--bg:#0d1117;--fg:#e6edf3;--card:#161b22;--line:#30363d;--acc:#58a6ff;--ok:#3fb950;--bad:#f85149;--mut:#8b949e}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#f6f8fa;--fg:#1f2328;--card:#fff;--line:#d0d7de;--acc:#0969da;--ok:#1a7f37;--bad:#cf222e;--mut:#57606a}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+h1{font-size:20px;margin:0}
+main{max-width:920px;margin:0 auto;padding:18px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:7px 12px}
+button:hover{border-color:var(--acc)}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+input,textarea,select{font:inherit;width:100%;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:9px}
+textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+.grid{display:grid;gap:10px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 12px}
+.tabs button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.item{transform-style:preserve-3d;transition:transform .15s ease;transform:perspective(700px)}
+.item .row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.meta{color:var(--mut);font-size:13px}
+.badge{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--mut)}
+.lock{color:var(--bad);font-size:13px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:14px;z-index:20}
+.hidden{display:none!important}
+.box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;width:min(460px,100%);display:grid;gap:10px}
+.box.big{width:min(900px,100%);max-height:90vh;overflow:auto}
+.err{color:var(--bad);margin:0;min-height:1.2em;font-size:13px}
+.vh{display:flex;justify-content:space-between;align-items:center}
+iframe.view{width:100%;height:70vh;border:1px solid var(--line);border-radius:8px;background:#fff}
+img,video{max-width:100%;border-radius:8px}
+pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);padding:12px;border-radius:8px;overflow:auto;max-height:70vh}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--card);border:1px solid var(--line);padding:9px 14px;border-radius:10px;display:none;z-index:30}
+.empty{color:var(--mut);text-align:center;padding:24px}
+</style>
+</head>
+<body>
+<header>
+  <h1>📚 Publish Hub</h1>
+  <div class="acts">
+    <button id="bS" title="Sound effects">🔊 On</button>
+    <button id="bV" title="Voice">🗣️ Voice</button>
+    <button id="bM" title="Music">🎵 Music</button>
+  </div>
+</header>
+
+<main>
+  <section class="panel grid">
+    <input id="ttl" placeholder="Title ng publish mo (required)">
+    <input id="file" type="file">
+    <textarea id="code" placeholder="O maglagay ng HTML / code / text dito (kung walang file na inupload)"></textarea>
+    <div><button class="pri" id="pub">Publish</button></div>
+  </section>
+
+  <nav class="tabs">
+    <button data-v="saved" class="on">Saved History</button>
+    <button data-v="deleted">Delete History</button>
+    <button data-v="playlist">Playlist Notepad</button>
+  </nav>
+  <section id="list"></section>
+</main>
+
+<div id="modal" class="ov hidden">
+  <div class="box">
+    <p id="mtxt" style="margin:0"></p>
+    <input id="mpw" type="password" placeholder="Password">
+    <p id="merr" class="err"></p>
+    <div class="acts"><button class="pri" id="mok">OK</button><button id="mno">Cancel</button></div>
+  </div>
+</div>
+
+<div id="viewer" class="ov hidden">
+  <div class="box big">
+    <div class="vh"><b id="vt"></b><button id="vc">✕</button></div>
+    <div id="vb"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const PW = "codegeas";
+let db = null, mem = [], items = [], tab = "saved", pending = null;
+let sndOn = true, vocOn = false, musOn = false, ac = null, musTimer = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+/* ---------- storage: IndexedDB with in-memory fallback ---------- */
+function openDB(){
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("publish-hub", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("items", { keyPath: "id" });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+const rq = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function dbAll(){
+  if(!db) return mem.slice();
+  return rq(db.transaction("items","readonly").objectStore("items").getAll());
+}
+async function dbPut(it){
+  if(!db){ const i = mem.findIndex(x => x.id === it.id); i >= 0 ? mem[i] = it : mem.push(it); return; }
+  await rq(db.transaction("items","readwrite").objectStore("items").put(it));
+}
+async function refresh(){
+  items = (await dbAll()).sort((a,b) => b.created.localeCompare(a.created));
+  render();
+}
+
+/* ---------- sound, voice, music ---------- */
+function ctx(){ ac = ac || new (window.AudioContext || window.webkitAudioContext)(); return ac; }
+function tone(f=660, d=.12, type="sine", vol=.15){
+  if(!sndOn) return;
+  try{
+    const c = ctx(), o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(vol, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, c.currentTime + d);
+    o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + d);
+  }catch(e){}
+}
+function speak(t){
+  if(!vocOn || !("speechSynthesis" in window)) return;
+  const u = new SpeechSynthesisUtterance(t);
+  u.lang = "fil-PH"; u.rate = 1; speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function music(on){
+  clearInterval(musTimer); musTimer = null;
+  if(!on) return;
+  const notes = [262, 330, 392, 494, 523];
+  musTimer = setInterval(() => tone(notes[Math.floor(Math.random()*notes.length)], .5, "triangle", .05), 480);
+}
+function toast(msg, bad){
+  const t = $("toast"); t.textContent = msg; t.style.borderColor = bad ? "var(--bad)" : "var(--ok)";
+  t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", 2200);
+}
+
+/* ---------- actions ---------- */
+function readDataURL(f){
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
+}
+async function publish(){
+  const title = $("ttl").value.trim();
+  if(!title) return toast("Lagyan ng title muna", true);
+  const f = $("file").files[0];
+  let data, mime, name;
+  if(f){ data = await readDataURL(f); mime = f.type || "application/octet-stream"; name = f.name; }
+  else{
+    const code = $("code").value;
+    if(!code.trim()) return toast("Mag-upload ng file o maglagay ng code", true);
+    mime = /<\w+/.test(code) ? "text/html" : "text/plain";
+    data = code; name = mime === "text/html" ? "index.html" : "code.txt";
+  }
+  const now = new Date();
+  const it = {
+    id: "i" + now.getTime().toString(36) + Math.random().toString(36).slice(2,6),
+    title, mime, name, data,
+    created: now.toISOString(), stamp: now.toLocaleString(),
+    deleted: false, deletedAt: null
+  };
+  try{ await dbPut(it); }catch(e){ return toast("Hindi ma-save: " + e.message, true); }
+  $("ttl").value = ""; $("code").value = ""; $("file").value = "";
+  tab = "saved"; setTab("saved");
+  tone(880); speak("Published na");
+  toast("Published! Link ready na sa Saved History");
+}
+function askPw(msg, fn){
+  pending = fn; $("mtxt").textContent = msg; $("mpw").value = ""; $("merr").textContent = "";
+  $("modal").classList.remove("hidden"); $("mpw").focus();
+}
+function closeModal(){ $("modal").classList.add("hidden"); pending = null; }
+async function setDeleted(id, flag){
+  const it = items.find(x => x.id === id); if(!it) return;
+  it.deleted = flag; it.deletedAt = flag ? new Date().toLocaleString() : null;
+  await dbPut(it); await refresh();
+}
+function linkFor(id){ return location.href.split("#")[0] + "#item-" + id; }
+function copy(txt){
+  navigator.clipboard ? navigator.clipboard.writeText(txt).then(() => toast("Na-copy ang link")).catch(() => toast("Hindi ma-copy", true))
+                      : toast("Hindi ma-copy dito", true);
+}
+
+/* ---------- viewer ---------- */
+function openViewer(it){
+  $("vt").textContent = it.title;
+  const b = $("vb"); b.innerHTML = "";
+  const m = it.mime;
+  if(m.startsWith("image/")){ b.innerHTML = `<img src="${it.data}" alt="${esc(it.title)}">`; }
+  else if(m.startsWith("video/")){ b.innerHTML = `<video src="${it.data}" controls></video>`; }
+  else if(m.startsWith("audio/")){ b.innerHTML = `<audio src="${it.data}" controls></audio>`; }
+  else if(m === "text/html"){
+    const f = document.createElement("iframe"); f.className = "view"; f.setAttribute("sandbox","allow-scripts");
+    f.srcdoc = it.data; b.appendChild(f);
+  }
+  else if(m === "application/pdf"){ b.innerHTML = `<iframe class="view" src="${it.data}"></iframe>`; }
+  else if(m.startsWith("text/")){ b.innerHTML = `<pre>${esc(it.data.startsWith("data:") ? atob(it.data.split(",")[1] || "") : it.data)}</pre>`; }
+  else { b.innerHTML = `<p>Walang preview para sa ${esc(m)}.</p><a href="${it.data}" download="${esc(it.name)}"><button class="pri">Download ${esc(it.name)}</button></a>`; }
+  $("viewer").classList.remove("hidden"); tone(520, .08, "square", .08);
+}
+
+/* ---------- render ---------- */
+function card(it, mode){
+  const locked = it.deleted;
+  const btns = mode === "saved"
+    ? `<button data-a="view" data-id="${it.id}">View</button><button data-a="copy" data-id="${it.id}">Copy link</button><button data-a="del" data-id="${it.id}">Delete</button>`
+    : `<button data-a="copy" data-id="${it.id}">Copy link</button><button data-a="ret" data-id="${it.id}">Retrieve</button>`;
+  return `<div class="panel item" data-tilt>
+    <div class="row"><b>${esc(it.title)}</b><span class="badge">${esc(it.mime)}</span></div>
+    <div class="meta">Saved: ${esc(it.stamp)}${locked ? " · Deleted: " + esc(it.deletedAt || "") : ""}</div>
+    <div class="meta">${esc(it.name)}</div>
+    ${locked ? `<div class="lock">🔒 Locked. I-retrieve muna bago i-view.</div>` : ""}
+    <div class="acts">${btns}</div>
+  </div>`;
+}
+function render(){
+  const list = $("list");
+  if(tab === "playlist"){
+    const lines = items.map(it => `${it.title} | ${linkFor(it.id)} | ${it.stamp} | ${it.deleted ? "deleted" : "saved"}`);
+    list.innerHTML = `<div class="panel grid">
+      <div class="meta">Lahat ng links, separated, kasama ang saved at deleted.</div>
+      <textarea readonly style="min-height:220px">${esc(lines.join("\n"))}</textarea>
+      <div class="acts"><button class="pri" id="cpAll">Copy all links</button></div>
+    </div>` + (items.length ? "" : `<div class="empty">Wala pang links.</div>`);
+    const b = $("cpAll"); if(b) b.onclick = () => copy(lines.join("\n"));
+    return;
+  }
+  const want = tab === "saved" ? items.filter(x => !x.deleted) : items.filter(x => x.deleted);
+  list.innerHTML = want.length ? want.map(it => card(it, tab)).join("") : `<div class="empty">Wala pang laman ang ${tab === "saved" ? "Saved History" : "Delete History"}.</div>`;
+}
+function setTab(t){
+  tab = t;
+  document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.v === t));
+  render();
+}
+
+/* ---------- events ---------- */
+$("pub").onclick = publish;
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setTab(b.dataset.v));
+
+$("list").addEventListener("click", e => {
+  const b = e.target.closest("button[data-a]"); if(!b) return;
+  const it = items.find(x => x.id === b.dataset.id); if(!it) return;
+  const a = b.dataset.a;
+  if(a === "view") openViewer(it);
+  if(a === "copy") copy(linkFor(it.id));
+  if(a === "del") askPw(`I-delete "${it.title}"? Ilagay ang password.`, async () => { await setDeleted(it.id, true); tone(260, .3, "sawtooth"); toast("Nalipat sa Delete History"); });
+  if(a === "ret") askPw(`I-retrieve "${it.title}" pabalik sa Saved History? Ilagay ang password.`, async () => { await setDeleted(it.id, false); tone(700, .15); toast("Naibalik sa Saved History"); });
+});
+
+$("mok").onclick = () => {
+  if($("mpw").value !== PW){
+    $("merr").textContent = "Maling password.";
+    tone(180, .3, "sawtooth"); return;
+  }
+  const fn = pending; closeModal(); if(fn) fn();
+};
+$("mno").onclick = closeModal;
+$("mpw").addEventListener("keydown", e => { if(e.key === "Enter") $("mok").click(); });
+$("vc").onclick = () => $("viewer").classList.add("hidden");
+$("viewer").addEventListener("click", e => { if(e.target.id === "viewer") $("viewer").classList.add("hidden"); });
+
+/* VR-like depth tilt on cards */
+$("list").addEventListener("mousemove", e => {
+  const el = e.target.closest("[data-tilt]"); if(!el) return;
+  const r = el.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
+  el.style.transform = `perspective(700px) rotateX(${(-y*8).toFixed(2)}deg) rotateY(${(x*8).toFixed(2)}deg)`;
+});
+$("list").addEventListener("mouseleave", () => document.querySelectorAll("[data-tilt]").forEach(el => el.style.transform = ""), true);
+
+$("bS").onclick = () => { sndOn = !sndOn; $("bS").textContent = sndOn ? "🔊 On" : "🔇 Off"; tone(660); };
+$("bV").onclick = () => { vocOn = !vocOn; $("bV").textContent = vocOn ? "🗣️ On" : "🗣️ Voice"; if(vocOn) speak("Voice on na"); };
+$("bM").onclick = () => { musOn = !musOn; $("bM").textContent = musOn ? "🎵 On" : "🎵 Music"; music(musOn); };
+
+function openFromHash(){
+  const m = location.hash.match(/^#item-(.+)$/); if(!m) return;
+  const it = items.find(x => x.id === m[1]);
+  if(it && !it.deleted) openViewer(it);
+  else if(it && it.deleted) toast("Naka-lock: i-retrieve muna sa Delete History", true);
+}
+window.addEventListener("hashchange", openFromHash);
+
+/* ---------- boot ---------- */
+(async () => {
+  try{ db = await openDB(); }catch(e){ db = null; }
+  await refresh();
+  openFromHash();
+})();
+</script>
+</body>
+</html>
